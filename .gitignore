@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.DS_Store
+.venv/
+
+# runtime state, vendor download cache, and local ARP fixtures
+data/lantern.db
+data/lantern.db-wal
+data/lantern.db-shm
+data/arp-snapshot.txt
+data/oui_raw.csv
