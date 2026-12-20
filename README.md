@@ -1,7 +1,8 @@
 # Lantern
 
 A small local-network scanner: finds devices on your LAN, shows their addresses and
-hostnames, and can port-scan individual devices — in a phone-friendly web UI.
+hostnames, and can port-scan individual devices — in a phone-friendly web UI,
+with a native iPhone app in [`ios/`](ios/README.md).
 
 Built as a free, local stand-in for the parts of Fing most people actually use:
 no account, no cloud, no subscription. Everything it creates stays in this folder.
@@ -40,6 +41,24 @@ Synthetic demo mode (no network probe; useful for screenshots and UI testing):
 | Phone list | Device detail | Desktop |
 | --- | --- | --- |
 | ![Mobile](docs/mobile.png) | ![Detail](docs/detail.png) | ![Desktop](docs/desktop.png) |
+
+## Native iPhone app
+
+`ios/` contains a separate SwiftUI app that does the scan on the phone itself —
+no Mac or Python server required. It keeps the same dark phone-first UI, history,
+favourites, notes, search, CSV export and on-demand port scan.
+
+Build it with XcodeGen (see [`ios/README.md`](ios/README.md)):
+
+```bash
+cd ios
+xcodegen generate
+open Lantern.xcodeproj
+```
+
+**iOS limitation:** sandboxed apps cannot read other devices' ARP entries, so
+the iPhone app has no MAC-address or vendor lookup. Everything else is designed
+to match the web app; devices are keyed by IP because of that restriction.
 
 ## What you get
 

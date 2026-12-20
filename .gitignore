@@ -9,3 +9,9 @@ data/lantern.db-wal
 data/lantern.db-shm
 data/arp-snapshot.txt
 data/oui_raw.csv
+
+# iOS / Xcode
+ios/Lantern.xcodeproj/
+ios/build/
+ios/DerivedData/
+*.xcuserstate
