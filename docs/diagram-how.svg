@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 700" font-family="Helvetica, Arial, sans-serif" role="img" aria-labelledby="ltg ldg">
+  <title id="ltg">How Lantern finds what is on your Wi-Fi</title>
+  <desc id="ldg">Lantern picks the active LAN subnet, pings every address, reads the ARP table, resolves names, looks up the MAC vendor offline, guesses the device type, stores history in SQLite, and serves a phone-friendly web UI.</desc>
+  <rect width="1200" height="700" fill="#f6f9fb"/>
+  <text x="40" y="46" font-size="25" font-weight="700" fill="#10222e">How Lantern finds what's on your Wi-Fi</text>
+  <text x="40" y="70" font-size="13.5" fill="#566b76">A small Flask app on your computer scans the home network and serves a phone-friendly page to anything on the same Wi-Fi — no account, no cloud, no subscription.</text>
+
+  <!-- pipeline -->
+  <g font-size="12" fill="#1f303d">
+    <rect x="40" y="104" width="566" height="52" rx="10" fill="#fff" stroke="#bcd0dc"/>
+    <text x="58" y="126" font-weight="700">① Pick the local network</text>
+    <text x="58" y="144" font-size="11.5">active LAN interface + subnet via psutil → e.g. 192.168.1.0/24 (one /24 per scan)</text>
+    <path d="M323 156 V 170" stroke="#8aa7b6" stroke-width="2" fill="none" marker-end="url(#la2)"/>
+
+    <rect x="40" y="174" width="566" height="52" rx="10" fill="#fff" stroke="#bcd0dc"/>
+    <text x="58" y="196" font-weight="700">② Ping-sweep the subnet</text>
+    <text x="58" y="214" font-size="11.5">ICMP ping every address with 128 threads so neighbours answer fast</text>
+    <path d="M323 226 V 240" stroke="#8aa7b6" stroke-width="2" fill="none" marker-end="url(#la2)"/>
+
+    <rect x="40" y="244" width="566" height="52" rx="10" fill="#fff" stroke="#bcd0dc"/>
+    <text x="58" y="266" font-weight="700">③ Read the ARP table → IP + MAC</text>
+    <text x="58" y="284" font-size="11.5">arp -an (no root, no nmap, no arp-scan, no Homebrew)</text>
+    <path d="M323 296 V 310" stroke="#8aa7b6" stroke-width="2" fill="none" marker-end="url(#la2)"/>
+
+    <rect x="40" y="314" width="566" height="52" rx="10" fill="#fff" stroke="#bcd0dc"/>
+    <text x="58" y="336" font-weight="700">④ Resolve names</text>
+    <text x="58" y="354" font-size="11.5">ARP table, reverse DNS, and mDNS (*.local)</text>
+    <path d="M323 366 V 380" stroke="#8aa7b6" stroke-width="2" fill="none" marker-end="url(#la2)"/>
+
+    <rect x="40" y="384" width="566" height="52" rx="10" fill="#fff" stroke="#bcd0dc"/>
+    <text x="58" y="406" font-weight="700">⑤ Look up the vendor — offline</text>
+    <text x="58" y="424" font-size="11.5">MAC prefix → bundled IEEE OUI registry (40,559 prefixes, data/oui.tsv.gz)</text>
+    <path d="M323 436 V 450" stroke="#8aa7b6" stroke-width="2" fill="none" marker-end="url(#la2)"/>
+
+    <rect x="40" y="454" width="566" height="52" rx="10" fill="#fff" stroke="#bcd0dc"/>
+    <text x="58" y="476" font-weight="700">⑥ Guess the device kind</text>
+    <text x="58" y="494" font-size="11.5">from hostname + vendor + open ports → router, VM, phone, printer, IoT…</text>
+    <path d="M323 506 V 520" stroke="#8aa7b6" stroke-width="2" fill="none" marker-end="url(#la2)"/>
+
+    <rect x="40" y="524" width="566" height="52" rx="10" fill="#e7f3ea" stroke="#9fcfae"/>
+    <text x="58" y="546" font-weight="700">⑦ Remember → SQLite (data/lantern.db)</text>
+    <text x="58" y="564" font-size="11.5">first/last seen, favourites, notes, NEW badge · safe to delete to reset history</text>
+  </g>
+
+  <!-- right: what you see -->
+  <rect x="632" y="104" width="528" height="270" rx="13" fill="#fff" stroke="#c9d7e0"/>
+  <text x="654" y="132" font-size="13.5" font-weight="700" fill="#10222e">What you get in the phone-friendly UI</text>
+  <g font-size="12" fill="#2b3e4b">
+    <text x="654" y="158">• live device list — IP, MAC, hostname, vendor, guessed type</text>
+    <text x="654" y="180">• a NEW badge for anything not seen in a previous scan</text>
+    <text x="654" y="202">• history — first / last seen per device (kept in SQLite)</text>
+    <text x="654" y="224">• favourites ★ and notes — name it "living room TV"</text>
+    <text x="654" y="246">• search across name, IP, MAC, vendor or note</text>
+    <text x="654" y="268">• tap a device → Scan ports (26 common TCP ports, on demand)</text>
+    <text x="654" y="290">• CSV export at /api/export.csv (linked in the footer)</text>
+    <text x="654" y="312">• phone-first dark UI — open it on an iPhone, Add to Home Screen</text>
+    <text x="654" y="334">• optional Tailscale/tunnel URL shown when present</text>
+    <text x="654" y="356" fill="#566b76" font-size="11.5">A native SwiftUI iPhone app (ios/) scans on the phone itself —</text>
+    <text x="654" y="372" fill="#566b76" font-size="11.5">no Mac needed, same UI; no MAC/vendor lookup (iOS sandbox).</text>
+  </g>
+
+  <!-- limits -->
+  <rect x="632" y="392" width="528" height="184" rx="13" fill="#fff7e8" stroke="#e6c98a"/>
+  <text x="654" y="420" font-size="13.5" font-weight="700" fill="#6b4e13">Limitations, honestly</text>
+  <g font-size="12" fill="#5c4a22">
+    <text x="654" y="444">• devices that ignore ICMP and aren't in the ARP cache won't show</text>
+    <text x="654" y="464">• MAC/vendor needs ARP → run from Terminal.app; sandboxed → no MAC</text>
+    <text x="654" y="484">• randomised MACs (phones, VMs) show no vendor — not a bug</text>
+    <text x="654" y="504">• port scan = TCP connect on 26 common ports, not stealthy</text>
+    <text x="654" y="524">• one /24 per scan · no multi-subnet routing · no notifications</text>
+    <text x="654" y="544">• Flask dev server + no auth → trusted home LAN only;</text>
+    <text x="654" y="560">never expose it to the public internet</text>
+  </g>
+
+  <!-- commands -->
+  <rect x="40" y="596" width="1120" height="88" rx="12" fill="#10222e"/>
+  <text x="62" y="622" font-size="13" font-weight="700" fill="#fff">Run it</text>
+  <text x="62" y="644" font-size="12" fill="#c9dce5" font-family="Menlo, monospace">python3 -m venv .venv &amp;&amp; .venv/bin/pip install -r requirements.txt &amp;&amp; ./run.sh     →  http://192.168.x.x:8787</text>
+  <text x="62" y="664" font-size="12" fill="#c9dce5" font-family="Menlo, monospace">./run.sh --port 9000 · --iface en1 · --demo · --no-scan · --once   |   env: LANTERN_PORT · LANTERN_DB · LANTERN_ARP_FILE · LANTERN_DEMO</text>
+
+  <defs>
+    <marker id="la2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#8aa7b6"/>
+    </marker>
+  </defs>
+</svg>

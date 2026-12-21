@@ -1,5 +1,7 @@
 # Lantern
 
+> **New here?** Read the [plain-English explainer](EXPLAINER.md) — the big picture, diagrams and screenshots — or the [agent notes](AGENTS.md).
+
 A small local-network scanner: finds devices on your LAN, shows their addresses and
 hostnames, and can port-scan individual devices — in a phone-friendly web UI,
 with a native iPhone app in [`ios/`](ios/README.md).

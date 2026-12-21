@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Lantern">
+  <rect width="128" height="128" rx="28" fill="#10202b"/>
+  <path d="M48 24c0-10 8-14 16-14s16 4 16 14" fill="none" stroke="#94a3b8" stroke-width="5" stroke-linecap="round"/>
+  <rect x="44" y="22" width="40" height="10" rx="4" fill="#cbd5e1"/>
+  <rect x="38" y="32" width="52" height="60" rx="14" fill="#fbbf24"/>
+  <circle cx="64" cy="62" r="16" fill="#fef3c7"/>
+  <rect x="48" y="37" width="32" height="50" rx="10" fill="#fcd34d"/>
+  <rect x="44" y="89" width="40" height="10" rx="4" fill="#cbd5e1"/>
+  <rect x="52" y="102" width="24" height="7" rx="3" fill="#94a3b8"/>
+  <g stroke="#fbbf24" stroke-width="4" stroke-linecap="round">
+    <path d="M18 52h8M18 72h8M102 52h8M102 72h8"/>
+  </g>
+</svg>
