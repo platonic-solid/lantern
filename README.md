@@ -49,6 +49,10 @@ Synthetic demo mode (no network probe; useful for screenshots and UI testing):
 `ios/` contains a separate SwiftUI app that does the scan on the phone itself —
 no Mac or Python server required. It keeps the same dark phone-first UI, history,
 favourites, notes, search, CSV export and on-demand port scan.
+Its discovery is an ICMP ping sweep plus Bonjour/mDNS service browsing
+(`NWBrowser`) and reverse DNS, so devices that advertise a service (printers,
+TVs, Macs) can still appear when they ignore ICMP. The browsed Bonjour service
+types are declared in `NSBonjourServices` in `ios/project.yml`.
 
 Build it with XcodeGen (see [`ios/README.md`](ios/README.md)):
 
@@ -153,7 +157,8 @@ Lantern is running.
 ## Limitations, honestly
 
 - **Devices that ignore ICMP and aren't in the ARP cache won't appear.** Most phones,
-  laptops, TVs, and IoT gear answer; some hardened hosts don't.
+  laptops, TVs, and IoT gear answer; some hardened hosts don't. (The iPhone app
+  additionally lists hosts that advertise a Bonjour service.)
 - **MAC/vendor needs ARP.** Run Lantern from Terminal.app. If it's launched inside
   another sandbox, `arp` may return nothing — affected rows show no MAC/vendor (the app
   warns at startup).

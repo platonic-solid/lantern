@@ -77,8 +77,9 @@ icon.svg / icon.png    repo icon
 - Port scan: 26 common TCP ports, not stealthy, not a full sweep.
 - One /24 per scan; no multi-subnet; no notifications.
 - Web server: Flask dev server, no auth — trusted home LAN only.
-- iOS app (SwiftUI, `ios/`) scans on-phone; no MAC/vendor lookup (sandbox);
-  devices keyed by IP.
+- iOS app (SwiftUI, `ios/`) scans on-phone with an ICMP ping sweep + Bonjour/mDNS
+  service browsing (`NWBrowser`) + reverse DNS; no MAC/vendor lookup (sandbox);
+  devices keyed by IP; browsed Bonjour types declared in `NSBonjourServices`.
 
 ## Optional autostart
 

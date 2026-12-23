@@ -1,11 +1,19 @@
 import Foundation
 import Darwin
+import Network
 
 struct ScanOutcome {
     let interface: LANInterface?
     let network: String
     let devices: [Device]
     let duration: TimeInterval
+}
+
+/// One Bonjour-advertised service resolved to an IPv4 address.
+struct BonjourHit: Sendable, Hashable {
+    let name: String
+    let type: String
+    let ip: String
 }
 
 enum Scanner {
@@ -17,6 +25,9 @@ enum Scanner {
             return ScanOutcome(interface: nil, network: "?", devices: [], duration: 0)
         }
         let plan = NetworkInfo.scanPlan(for: iface)
+        // Browse while the ping sweep is running so Bonjour does not add much
+        // to the scan time; its results are merged once the sweep finishes.
+        async let bonjour = bonjourDiscover()
         progress("sweeping", 0.03, 0)
 
         var alive: [String] = []
@@ -40,6 +51,22 @@ enum Scanner {
             progress("sweeping", 0.05 + 0.62 * fraction, alive.count)
         }
 
+        progress("discovering services", 0.68, alive.count)
+        let bonjourHits = await bonjour
+        var bonjourByIP: [String: BonjourHit] = [:]
+        for hit in bonjourHits {
+            if let current = bonjourByIP[hit.ip], bonjourRank(current.type) <= bonjourRank(hit.type) {
+                continue
+            }
+            bonjourByIP[hit.ip] = hit
+        }
+        // Advertised hosts that ignored ICMP still count as present, as long
+        // as they are inside the subnet this scan covers.
+        let scannedHosts = Set(plan.hosts)
+        for hit in bonjourHits where !alive.contains(hit.ip)
+            && (hit.ip == iface.ip || scannedHosts.contains(hit.ip)) {
+            alive.append(hit.ip)
+        }
         if !alive.contains(iface.ip) {
             alive.append(iface.ip)
         }
@@ -51,8 +78,24 @@ enum Scanner {
         var done = 0
         for ip in alive {
             let isSelf = (ip == iface.ip)
-            let name = isSelf ? "This iPhone" : await reverseDNS(ip: ip)
-            let kind = isSelf ? .phone : classify(hostname: name ?? "", ports: [])
+            let bonjour = bonjourByIP[ip]
+            let name: String?
+            if isSelf {
+                name = "This iPhone"
+            } else if let bonjour {
+                name = bonjour.name
+            } else {
+                name = await reverseDNS(ip: ip)
+            }
+            var kind: DeviceKind
+            if isSelf {
+                kind = .phone
+            } else {
+                kind = classify(hostname: name ?? "", ports: [])
+                if kind == .unknown, let bonjour, let serviceKind = deviceKind(forServiceType: bonjour.type) {
+                    kind = serviceKind
+                }
+            }
             devices.append(Device(
                 id: ip,
                 ip: ip,
@@ -92,27 +135,27 @@ enum Scanner {
         guard fd >= 0 else { return false }
         defer { close(fd) }
 
-        var timeout = timeval(tv_sec: 0, tv_usec: Int32(timeoutMs) * 1000)
-        let size = socklen_t(MemoryLayout<timeval>.size)
-        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, size)
-        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, size)
-
         var address = sockaddr_in()
         address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         address.sin_family = sa_family_t(AF_INET)
         guard inet_pton(AF_INET, host, &address.sin_addr) == 1 else { return false }
 
+        // A fresh identifier per probe keeps replies to other in-flight pings
+        // from matching; the sequence number is part of the same check.
+        let identifier = UInt16(truncatingIfNeeded: arc4random())
+        let sequence: UInt16 = 1
+
         var packet = [UInt8](repeating: 0, count: 16)
         packet[0] = 8 // echo request
         packet[1] = 0
-        packet[4] = UInt8(getpid() & 0xFF)
-        packet[5] = UInt8((getpid() >> 8) & 0xFF)
-        packet[6] = 0
-        packet[7] = 1
+        packet[4] = UInt8(identifier >> 8)
+        packet[5] = UInt8(identifier & 0xFF)
+        packet[6] = UInt8(sequence >> 8)
+        packet[7] = UInt8(sequence & 0xFF)
         for (i, byte) in "lantern".utf8.enumerated() {
             packet[8 + i] = byte
         }
-        let sum = checksum(packet)
+        let sum = ICMPEchoReply.checksum(packet[...])
         packet[2] = UInt8(sum >> 8)
         packet[3] = UInt8(sum & 0xFF)
 
@@ -124,27 +167,54 @@ enum Scanner {
                 }
             }
         }
-        guard sent > 0 else { return false }
+        guard sent == packet.count else { return false }
 
-        var reply = [UInt8](repeating: 0, count: 256)
-        let received = recvfrom(fd, &reply, reply.count, 0, nil, nil)
-        return received > 0
-    }
+        let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(max(timeoutMs, 0)) * 1_000_000
+        var reply = [UInt8](repeating: 0, count: 1500)
 
-    private static func checksum(_ data: [UInt8]) -> UInt16 {
-        var sum: UInt32 = 0
-        var i = 0
-        while i + 1 < data.count {
-            sum += (UInt32(data[i]) << 8) | UInt32(data[i + 1])
-            i += 2
+        // Keep listening until the deadline. Stray ICMP replies and errors are
+        // ignored; only a matching echo reply from the target ends the wait.
+        while true {
+            let now = DispatchTime.now().uptimeNanoseconds
+            guard now < deadline else { return false }
+            let remaining = (deadline - now + 999_999) / 1_000_000
+            let wait = Int32(min(remaining, UInt64(Int32.max)))
+            var descriptor = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            let ready = poll(&descriptor, 1, wait)
+            if ready < 0 {
+                if errno == EINTR { continue }
+                return false
+            }
+            if ready == 0 { return false }
+            if descriptor.revents & Int16(POLLNVAL) != 0 { return false }
+
+            var source = sockaddr_in()
+            var sourceLength = socklen_t(MemoryLayout<sockaddr_in>.size)
+            let received: Int = withUnsafeMutablePointer(to: &source) {
+                (ptr: UnsafeMutablePointer<sockaddr_in>) -> Int in
+                ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    (sa: UnsafeMutablePointer<sockaddr>) -> Int in
+                    recvfrom(fd, &reply, reply.count, 0, sa, &sourceLength)
+                }
+            }
+            guard received > 0 else {
+                // A transient receive error is not a verdict on the host:
+                // ignore it and keep waiting until the deadline.
+                continue
+            }
+            // The reply must come from the host we asked. A ping socket on
+            // Darwin receives copies of other ICMP traffic too, so this check
+            // (plus the ICMP header match below) is what stops a stray packet
+            // from marking a host as alive.
+            guard sourceLength >= socklen_t(MemoryLayout<sockaddr_in>.size),
+                  source.sin_family == sa_family_t(AF_INET),
+                  source.sin_addr.s_addr == address.sin_addr.s_addr else { continue }
+
+            if ICMPEchoReply.matches(Array(reply[0..<received]),
+                                     identifier: identifier, sequence: sequence) {
+                return true
+            }
         }
-        if i < data.count {
-            sum += UInt32(data[i]) << 8
-        }
-        while (sum >> 16) != 0 {
-            sum = (sum & 0xFFFF) + (sum >> 16)
-        }
-        return UInt16(~sum & 0xFFFF)
     }
 
     // MARK: - Names
@@ -174,6 +244,167 @@ enum Scanner {
         }
         if name.hasSuffix(".") { name = String(name.dropLast()) }
         return name.isEmpty ? nil : name
+    }
+
+    // MARK: - Bonjour discovery
+
+    /// Service types browsed with `NWBrowser`. Keep in sync with
+    /// `NSBonjourServices` in `ios/project.yml`: iOS only returns mDNS
+    /// results for types the app declares there. The order is also the
+    /// preference for choosing one friendly name when a host advertises
+    /// several types (friendly instance names first, generic ones last).
+    static let bonjourServiceTypes: [String] = [
+        "_airplay._tcp", "_ipp._tcp", "_printer._tcp", "_smb._tcp",
+        "_afpovertcp._tcp", "_device-info._tcp", "_ssh._tcp", "_http._tcp",
+        "_https._tcp", "_googlecast._tcp", "_spotify-connect._tcp",
+        "_raop._tcp", "_hap._tcp", "_companion-link._tcp", "_workstation._tcp",
+    ]
+
+    /// Browse common local service types with `NWBrowser`, resolve each
+    /// discovered service to an IPv4 address via an `NWConnection`, and return
+    /// name/type/address triples. Browsing is time-boxed by `timeout`; failures
+    /// (including a denied local-network permission) just yield no results.
+    static func bonjourDiscover(timeout: TimeInterval = 1.6) async -> [BonjourHit] {
+        let batches = await withTaskGroup(of: [NWBrowser.Result].self) { group -> [[NWBrowser.Result]] in
+            for type in bonjourServiceTypes {
+                group.addTask { await browseBonjour(type: type, dwell: timeout) }
+            }
+            var collected: [[NWBrowser.Result]] = []
+            for await batch in group { collected.append(batch) }
+            return collected
+        }
+
+        var services: [String: (name: String, type: String, endpoint: NWEndpoint)] = [:]
+        for result in batches.joined() {
+            guard case let .service(name, rawType, _, _) = result.endpoint else { continue }
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let type = rawType.hasSuffix(".") ? String(rawType.dropLast()) : rawType
+            let key = "\(trimmed)\u{1F}\(type)"
+            if services[key] == nil {
+                services[key] = (name: trimmed, type: type, endpoint: result.endpoint)
+            }
+        }
+
+        return await withTaskGroup(of: BonjourHit?.self) { group -> [BonjourHit] in
+            for service in services.values {
+                group.addTask {
+                    guard let ip = await resolveBonjourIPv4(endpoint: service.endpoint, timeout: 0.8) else {
+                        return nil
+                    }
+                    return BonjourHit(name: service.name, type: service.type, ip: ip)
+                }
+            }
+            var hits: [BonjourHit] = []
+            for await hit in group {
+                if let hit { hits.append(hit) }
+            }
+            return hits
+        }
+    }
+
+    private static func browseBonjour(type: String, dwell: TimeInterval) async -> [NWBrowser.Result] {
+        await withCheckedContinuation { (continuation: CheckedContinuation<[NWBrowser.Result], Never>) in
+            let queue = DispatchQueue(label: "lantern.bonjour.browse")
+            let state = BonjourBrowseState()
+            let browser = NWBrowser(for: .bonjour(type: type, domain: nil), using: .tcp)
+            browser.browseResultsChangedHandler = { results, _ in
+                state.results = results
+            }
+            browser.stateUpdateHandler = { newState in
+                guard case .failed = newState, !state.finished else { return }
+                state.finished = true
+                browser.cancel()
+                continuation.resume(returning: Array(state.results))
+            }
+            browser.start(queue: queue)
+            queue.asyncAfter(deadline: .now() + dwell) {
+                guard !state.finished else { return }
+                state.finished = true
+                browser.cancel()
+                continuation.resume(returning: Array(state.results))
+            }
+        }
+    }
+
+    /// Resolve one Bonjour endpoint to an IPv4 address. A UDP `NWConnection`
+    /// reaches `.ready` as soon as the service's host is resolved (no TCP
+    /// handshake to the advertised port); `currentPath.remoteEndpoint` then
+    /// carries either the IPv4 address or the `.local` hostname to look up.
+    private static func resolveBonjourIPv4(endpoint: NWEndpoint, timeout: TimeInterval) async -> String? {
+        await withCheckedContinuation { (continuation: CheckedContinuation<String?, Never>) in
+            let queue = DispatchQueue(label: "lantern.bonjour.resolve")
+            let state = BonjourResolveState()
+            let connection = NWConnection(to: endpoint, using: .udp)
+
+            @Sendable func finish(_ ip: String?) {
+                guard !state.finished else { return }
+                state.finished = true
+                connection.cancel()
+                continuation.resume(returning: ip)
+            }
+
+            connection.stateUpdateHandler = { newState in
+                switch newState {
+                case .ready:
+                    finish(ipv4Address(of: connection.currentPath?.remoteEndpoint))
+                case .failed, .cancelled:
+                    finish(nil)
+                default:
+                    break
+                }
+            }
+            connection.start(queue: queue)
+            queue.asyncAfter(deadline: .now() + timeout) { finish(nil) }
+        }
+    }
+
+    private static func ipv4Address(of endpoint: NWEndpoint?) -> String? {
+        guard case let .hostPort(host, _) = endpoint else { return nil }
+        switch host {
+        case .ipv4(let address):
+            return "\(address)"
+        case .name(let name, _):
+            return getaddrinfoIPv4(name)
+        default:
+            return nil
+        }
+    }
+
+    private static func getaddrinfoIPv4(_ host: String) -> String? {
+        var hints = addrinfo()
+        hints.ai_family = AF_INET
+        hints.ai_socktype = SOCK_DGRAM
+        var result: UnsafeMutablePointer<addrinfo>?
+        guard getaddrinfo(host, nil, &hints, &result) == 0, let first = result else { return nil }
+        defer { freeaddrinfo(first) }
+        var cursor: UnsafeMutablePointer<addrinfo>? = first
+        while let info = cursor {
+            if let address = info.pointee.ai_addr,
+               address.pointee.sa_family == sa_family_t(AF_INET) {
+                var buffer = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                if getnameinfo(address, info.pointee.ai_addrlen,
+                               &buffer, socklen_t(buffer.count), nil, 0, NI_NUMERICHOST) == 0 {
+                    return String(cString: buffer)
+                }
+            }
+            cursor = info.pointee.ai_next
+        }
+        return nil
+    }
+
+    private static func bonjourRank(_ type: String) -> Int {
+        bonjourServiceTypes.firstIndex(of: type) ?? bonjourServiceTypes.count
+    }
+
+    private static func deviceKind(forServiceType type: String) -> DeviceKind? {
+        switch type {
+        case "_ipp._tcp", "_printer._tcp": return .printer
+        case "_airplay._tcp", "_raop._tcp", "_googlecast._tcp", "_spotify-connect._tcp": return .media
+        case "_ssh._tcp", "_smb._tcp", "_afpovertcp._tcp", "_workstation._tcp": return .computer
+        case "_hap._tcp": return .iot
+        default: return nil
+        }
     }
 
     // MARK: - Ports
@@ -304,4 +535,15 @@ enum Scanner {
         return ScanOutcome(interface: iface, network: "192.168.1.0/24",
                            devices: devices, duration: 0.3)
     }
+}
+
+/// State for one NWBrowser run. Only touched on that browser's serial queue.
+private final class BonjourBrowseState: @unchecked Sendable {
+    var results: Set<NWBrowser.Result> = []
+    var finished = false
+}
+
+/// State for one NWConnection resolution. Only touched on its serial queue.
+private final class BonjourResolveState: @unchecked Sendable {
+    var finished = false
 }

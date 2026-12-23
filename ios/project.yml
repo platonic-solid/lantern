@@ -11,6 +11,29 @@ targets:
     platform: iOS
     sources:
       - path: Lantern
+    info:
+      # An array-valued Info.plist key cannot be expressed through
+      # INFOPLIST_KEY_* build settings, so keep the declared Bonjour types
+      # in a real Info.plist here. Keep this list in sync with
+      # Scanner.bonjourServiceTypes.
+      path: Lantern/Info.plist
+      properties:
+        NSBonjourServices:
+          - _airplay._tcp
+          - _ipp._tcp
+          - _printer._tcp
+          - _smb._tcp
+          - _afpovertcp._tcp
+          - _device-info._tcp
+          - _ssh._tcp
+          - _http._tcp
+          - _https._tcp
+          - _googlecast._tcp
+          - _spotify-connect._tcp
+          - _raop._tcp
+          - _hap._tcp
+          - _companion-link._tcp
+          - _workstation._tcp
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.platonic-solid.lantern
