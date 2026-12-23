@@ -140,10 +140,15 @@ enum Scanner {
         address.sin_family = sa_family_t(AF_INET)
         guard inet_pton(AF_INET, host, &address.sin_addr) == 1 else { return false }
 
-        // A fresh identifier per probe keeps replies to other in-flight pings
-        // from matching; the sequence number is part of the same check.
+        // A fresh sequence and 8-byte payload per probe keep replies to other
+        // in-flight pings from matching. (Verified against a live echo reply
+        // on macOS: sequence and payload are echoed back exactly.)
         let identifier = UInt16(truncatingIfNeeded: arc4random())
-        let sequence: UInt16 = 1
+        let sequence = UInt16(truncatingIfNeeded: arc4random())
+        var payload = [UInt8](repeating: 0, count: 8)
+        for i in payload.indices {
+            payload[i] = UInt8(truncatingIfNeeded: arc4random())
+        }
 
         var packet = [UInt8](repeating: 0, count: 16)
         packet[0] = 8 // echo request
@@ -152,9 +157,7 @@ enum Scanner {
         packet[5] = UInt8(identifier & 0xFF)
         packet[6] = UInt8(sequence >> 8)
         packet[7] = UInt8(sequence & 0xFF)
-        for (i, byte) in "lantern".utf8.enumerated() {
-            packet[8 + i] = byte
-        }
+        packet.replaceSubrange(8..<16, with: payload)
         let sum = ICMPEchoReply.checksum(packet[...])
         packet[2] = UInt8(sum >> 8)
         packet[3] = UInt8(sum & 0xFF)
@@ -211,7 +214,7 @@ enum Scanner {
                   source.sin_addr.s_addr == address.sin_addr.s_addr else { continue }
 
             if ICMPEchoReply.matches(Array(reply[0..<received]),
-                                     identifier: identifier, sequence: sequence) {
+                                     sequence: sequence, payload: payload) {
                 return true
             }
         }

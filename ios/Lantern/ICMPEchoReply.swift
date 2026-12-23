@@ -26,11 +26,16 @@ enum ICMPEchoReply {
             let totalLength = Int(packet[2]) << 8 | Int(packet[3])
             guard headerLength >= 20,
                   headerLength + 8 <= packet.count,
-                  packet[9] == UInt8(IPPROTO_ICMP),
-                  totalLength >= headerLength + 8,
-                  totalLength <= packet.count else { return nil }
+                  packet[9] == UInt8(IPPROTO_ICMP) else { return nil }
             start = headerLength
-            end = totalLength
+            // Darwin's ping socket fills in an IPv4 header, but its total-length
+            // field is not the received length: a 36-byte datagram came back
+            // with 0x1000 (4096) and a 43-byte one with 0x1700 (5888). Only
+            // honour the field when it is plausible and fits the buffer;
+            // otherwise the received size is the reliable bound.
+            if totalLength >= headerLength + 8, totalLength <= packet.count {
+                end = totalLength
+            }
         }
 
         guard end - start >= 8 else { return nil }
@@ -38,14 +43,17 @@ enum ICMPEchoReply {
     }
 
     /// True only for an ICMPv4 echo reply (type 0, code 0) whose checksum is
-    /// valid and whose identifier and sequence number match the request.
-    static func matches(_ packet: [UInt8], identifier: UInt16, sequence: UInt16) -> Bool {
+    /// valid and whose sequence number and payload match the request.
+    ///
+    /// The identifier is not compared; each request carries a random sequence
+    /// and an 8-byte random payload, and those identify our reply on their own.
+    static func matches(_ packet: [UInt8], sequence: UInt16, payload: [UInt8]) -> Bool {
         guard let range = messageRange(in: packet) else { return false }
         let message = Array(packet[range])
         guard message[0] == 0, message[1] == 0 else { return false }
-        let replyIdentifier = UInt16(message[4]) << 8 | UInt16(message[5])
         let replySequence = UInt16(message[6]) << 8 | UInt16(message[7])
-        guard replyIdentifier == identifier, replySequence == sequence else { return false }
+        guard replySequence == sequence, message.count >= 8 + payload.count else { return false }
+        guard Array(message[8..<(8 + payload.count)]) == payload else { return false }
         // Summing the message including its checksum field yields 0 when valid.
         return checksum(message[...]) == 0
     }
